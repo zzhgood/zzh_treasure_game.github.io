@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>寻宝游戏</title>
+<style>
+  /* 页面整体配色与字体 */
+  :root{
+    --bg:#0b1020;        /* 背景色 */
+    --pane:#0f1734;      /* 面板背景色 */
+    --ink:#e7ecff;       /* 文字主色 */
+    --mut:#9bb3ff;       /* 次要文字色 */
+    --line:#6fb3ff;      /* 路线颜色 */
+    --ok:#7bffb2;        /* 成功提示颜色 */
+    --warn:#ffd66b;      /* 警告提示颜色 */
+    --err:#ff7b9c;       /* 错误提示颜色 */
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; 
+    background:var(--bg); 
+    color:var(--ink);
+    font-family:system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", Arial, sans-serif
+  }
+
+  /* 顶部区域 */
+  header{
+    display:flex; 
+    justify-content:space-between; 
+    align-items:center; 
+    padding:12px 16px
+  }
+  h3{ margin:0 }
+  button{ 
+    border:0; 
+    border-radius:999px; 
+    padding:8px 12px; 
+    font-weight:700; 
+    cursor:pointer 
+  }
+  .primary{ background:linear-gradient(135deg,#3b73ff,#66e0ff); color:#061020 }
+  .ghost{ background:transparent; color:var(--ink); border:1px solid #335; margin-left:8px }
+
+  /* HUD（状态栏） */
+  .hud{ display:flex; flex-wrap:wrap; gap:8px; padding:4px 16px }
+  .hud-chip{ font-size:13px; color:var(--mut); border:1px solid #2b3569; border-radius:999px; padding:6px 10px; background:#101a3e }
+
+  /* 主体布局：日志 + 舞台 */
+  main{ 
+    display:grid; 
+    grid-template-columns:minmax(280px,460px) 1fr; 
+    gap:12px; 
+    padding:0 16px 16px 
+  }
+  @media (max-width:900px){ main{ grid-template-columns:1fr } } /* 响应式：窄屏时上下排布 */
+
+  /* 面板通用样式 */
+  .pane{ border:1px solid #244; border-radius:12px; padding:12px; background:var(--pane) }
+
+  /* 日志面板 */
+  #log{ 
+    height:52vh; 
+    min-height:300px; 
+    overflow:auto; 
+    font-size:14px; 
+    line-height:1.6; 
+    white-space:pre-wrap 
+  }
+  #log .ok{ color:var(--ok) } 
+  #log .warn{ color:var(--warn) } 
+  #log .err{ color:var(--err) }
+
+  /* 舞台（地图 + 主角动画）*/
+  .stage{ position:relative; height:58vh; min-height:320px; overflow:hidden }
+  svg{ position:absolute; inset:0; width:100%; height:100% }
+  .path{ 
+    fill:none; 
+    stroke:var(--line); 
+    stroke-width:6; 
+    stroke-linecap:round; 
+    stroke-dasharray:6 10; 
+    opacity:.85 
+  }
+  #hero{ 
+    position:absolute; 
+    width:20px; 
+    height:20px; 
+    border-radius:50%; 
+    background:var(--line); 
+    transform:translate(-50%,-50%) 
+  }
+  #ping{ 
+    position:absolute; 
+    width:20px; 
+    height:20px; 
+    border-radius:50%; 
+    border:2px solid var(--line); 
+    transform:translate(-50%,-50%); 
+    animation:ping 1.2s infinite 
+  }
+  @keyframes ping{ from{transform:translate(-50%,-50%) scale(.6); opacity:.9} to{transform:translate(-50%,-50%) scale(2); opacity:0} }
+
+  /* 选择面板（玩家选择操作时弹出) */
+  .choice-panel{ 
+    position:fixed; inset:0; display:none; place-items:center; 
+    background:rgba(5,10,26,.55); z-index:30 
+  }
+  .choice-panel.show{ display:grid }
+  .choice-box{ 
+    background:#0c1330; 
+    border:1px solid #2c3a70; 
+    border-radius:12px; 
+    padding:16px; 
+    width:min(560px,92vw);
+    box-shadow:0 10px 24px rgba(0,0,0,.35) 
+  }
+  .choice-title{ font-weight:700; margin-bottom:12px }
+  .choice-list{ display:flex; gap:10px; flex-wrap:wrap }
+  .choice{ 
+    border:0; border-radius:10px; 
+    padding:8px 12px; 
+    background:linear-gradient(135deg,#3b73ff,#66e0ff); 
+    color:#071020; 
+    font-weight:700; 
+    cursor:pointer 
+  }
+
+  /* Toast 提示 */
+  #toast{
+    position:fixed; top:12px; left:50%; transform:translateX(-50%);
+    background:#223; color:#fff; padding:6px 12px; border-radius:8px;
+    font-size:14px; opacity:0; pointer-events:none; transition:.3s;
+    z-index:40
+  }
+  #toast.show{ opacity:1; transform:translateX(-50%) translateY(10px); }
+</style>
+</head>
+<body>
+  <!-- 顶部：标题 + 按钮 -->
+  <header>
+    <h3>寻宝游戏</h3>
+    <div>
+      <button id="btnStart" class="primary">开始寻宝</button>
+      <button id="btnSkip" class="ghost">跳过动画</button>
+    </div>
+  </header>
+
+  <!-- HUD 状态栏-->
+  <div id="hudInv" class="hud"></div>
+
+  <!-- 主体：日志 + 动画舞台 -->
+  <main>
+    <!-- 日志面板 -->
+    <section class="pane" aria-label="日志面板">
+      <div id="log" aria-live="polite"></div>
+    </section>
+
+    <!-- 动画舞台（地图路线 + 主角小圆点） -->
+    <section class="pane stage" aria-label="动画舞台">
+      <svg viewBox="0 0 1200 700" preserveAspectRatio="xMidYMid slice">
+        <!-- 路线曲线 -->
+        <path id="route" class="path" 
+              d="M80,560 C220,520 240,440 320,420
+                 S520,360 560,300
+                 S720,260 820,320
+                 S1020,420 1060,200" />
+      </svg>
+      <!-- 主角（蓝色圆点） -->
+      <div id="hero" style="left:80px; top:560px" title="主角"></div>
+      <!-- 主角位置光圈效果 -->
+      <div id="ping"></div>
+    </section>
+  </main>
+
+  <!-- 玩家选择面板 -->
+  <div id="choicePanel" class="choice-panel"></div>
+
+  <!-- 顶部弹出提示 -->
+  <div id="toast"></div>
+
+  <!-- 游戏逻辑脚本 -->
+  <script src="treasure.js"></script>
+</body>
+</html>
